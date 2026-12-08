@@ -1,0 +1,6 @@
+{
+  "name": "Folio Audio",
+  "description": "Pro-tier directory-indexed audiobook player with DSP audio processing, motion sleep controls, local state persistence, and AI character summaries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
