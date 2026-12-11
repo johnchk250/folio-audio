@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.db.BookEntity
+import com.example.player.FolioEngineHolder
 import com.example.ui.FolioViewModel
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.TimeFormatter
@@ -88,22 +91,59 @@ private data class NavDestination(
 )
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_PLAYER = "com.example.extra.OPEN_PLAYER"
+    }
+
+    private var openPlayerSignal by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FolioEngineHolder.ensureInitialized(this)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true) {
+            openPlayerSignal++
+        }
         enableEdgeToEdge()
         setContent {
             val viewModel: FolioViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
             FolioAudioTheme(darkTheme = settings.darkTheme) {
-                FolioAudioApp(viewModel = viewModel)
+                FolioAudioApp(
+                    viewModel = viewModel,
+                    openPlayerSignal = openPlayerSignal
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) {
+            openPlayerSignal++
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FolioEngineHolder.ensureInitialized(this)
+        FolioEngineHolder.playbackController.connectMediaSession()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching {
+            FolioEngineHolder.playbackController.persistProgressNow()
         }
     }
 }
 
 @Composable
-private fun FolioAudioApp(viewModel: FolioViewModel) {
+private fun FolioAudioApp(
+    viewModel: FolioViewModel,
+    openPlayerSignal: Int
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -139,7 +179,11 @@ private fun FolioAudioApp(viewModel: FolioViewModel) {
     // Runtime POST_NOTIFICATIONS permission on Android 13+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* playback still works gracefully even if notifications denied */ }
+    ) { granted ->
+        if (!granted) {
+            viewModel.showMessage("Enable notification permission in Android Settings to show lock-screen playback controls.")
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -149,6 +193,16 @@ private fun FolioAudioApp(viewModel: FolioViewModel) {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(openPlayerSignal) {
+        if (openPlayerSignal > 0) {
+            navController.navigate(ROUTE_PLAYER) {
+                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
             }
         }
     }

@@ -59,7 +59,10 @@ class FolioAudioWidgetProvider : AppWidgetProvider() {
             val openAppIntent = PendingIntent.getActivity(
                 context,
                 100,
-                Intent(context, MainActivity::class.java),
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (book != null) putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
+                },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent)
@@ -94,10 +97,20 @@ class FolioAudioWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         FolioEngineHolder.ensureInitialized(context)
         val controller = FolioEngineHolder.playbackController
+        val skipSec = controller.currentShortSkipSec
         when (intent.action) {
-            ACTION_PLAY_PAUSE -> controller.togglePlayPause()
-            ACTION_REWIND -> controller.jumpRelativeSeconds(-10, isLongJump = false)
-            ACTION_FORWARD -> controller.jumpRelativeSeconds(10, isLongJump = false)
+            ACTION_PLAY_PAUSE -> {
+                controller.connectMediaSession()
+                controller.togglePlayPause()
+            }
+            ACTION_REWIND -> {
+                controller.connectMediaSession()
+                controller.jumpRelativeSeconds(-skipSec, isLongJump = false)
+            }
+            ACTION_FORWARD -> {
+                controller.connectMediaSession()
+                controller.jumpRelativeSeconds(skipSec, isLongJump = false)
+            }
         }
     }
 }

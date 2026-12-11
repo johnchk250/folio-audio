@@ -29,4 +29,7 @@
     <string name="action_create_sample">Create Sample Audiobook Folder</string>
     <string name="privacy_pledge">Zero ads. Zero cloud tracking. All playback data stays locally on your device.</string>
     <string name="firebase_ai_notice">AI character summaries require Firebase AI Logic. Showing a structured local placeholder summary until Firebase is enabled.</string>
+    <string name="notification_channel_playback">Audiobook Playback</string>
+    <string name="notification_action_rewind">Rewind</string>
+    <string name="notification_action_forward">Forward</string>
 </resources>

@@ -25,7 +25,9 @@ import kotlin.math.sqrt
  * Links the Sleep Timer and Instant Pause to the device's real Accelerometer sensor:
  * - Smoothly fades volume out during the final 15 seconds before pausing.
  * - Shaking or firmly tilting resets the sleep timer and resumes playback without unlocking.
- * - Placing the phone face-down triggers an instant pause (when enabled).
+ * - Placing the phone face-down triggers an instant pause (when explicitly enabled).
+ * - Automatically unregisters the accelerometer when neither playback face-down pause nor
+ *   sleep timer monitoring is needed, avoiding battery drain and idle wakeups.
  */
 class MotionSleepController(private val context: Context) : SensorEventListener {
 
@@ -46,26 +48,46 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
 
     var callback: Callback? = null
     @Volatile var shakeToResetEnabled: Boolean = true
-    @Volatile var faceDownPauseEnabled: Boolean = true
+    @Volatile var faceDownPauseEnabled: Boolean = false
 
     private var timerJob: Job? = null
+    private var graceCleanupJob: Job? = null
     private var sensorRegistered = false
     private var lastShakeTimeMs = 0L
     private var faceDownSinceMs = 0L
     private var faceDownTriggered = false
     private var timerExpiredRecentlyAtMs = 0L
 
+    fun syncSensorRegistration(isPlaying: Boolean) {
+        val now = System.currentTimeMillis()
+        val inShakeGraceWindow =
+            timerExpiredRecentlyAtMs > 0L && (now - timerExpiredRecentlyAtMs) < 120_000L
+        val needsFaceDown = isPlaying && faceDownPauseEnabled
+        val needsShake = shakeToResetEnabled && (_state.value.isActive || inShakeGraceWindow)
+        if (needsFaceDown || needsShake) {
+            startMonitoringSensors()
+        } else {
+            stopMonitoringSensors()
+        }
+    }
+
     fun startMonitoringSensors() {
         if (!sensorRegistered && accelerometer != null) {
-            sensorManager?.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI)
-            sensorRegistered = true
+            runCatching {
+                sensorManager?.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI)
+                sensorRegistered = true
+            }
         }
     }
 
     fun stopMonitoringSensors() {
         if (sensorRegistered) {
-            sensorManager?.unregisterListener(this)
+            runCatching {
+                sensorManager?.unregisterListener(this)
+            }
             sensorRegistered = false
+            faceDownSinceMs = 0L
+            faceDownTriggered = false
         }
     }
 
@@ -76,8 +98,8 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
 
     fun startEndOfChapterTimer() {
         timerJob?.cancel()
+        graceCleanupJob?.cancel()
         callback?.onSetPlayerVolume(1.0f)
-        startMonitoringSensors()
         _state.value = SleepTimerState(
             isActive = true,
             remainingMs = 0L,
@@ -86,12 +108,13 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
             isFadingOut = false,
             lastMotionEvent = "Will pause at end of current chapter"
         )
+        syncSensorRegistration(callback?.isCurrentlyPlaying() == true)
     }
 
     fun startSleepTimerMs(durationMs: Long, endOfChapter: Boolean = false) {
         timerJob?.cancel()
+        graceCleanupJob?.cancel()
         callback?.onSetPlayerVolume(1.0f)
-        startMonitoringSensors()
         timerExpiredRecentlyAtMs = 0L
 
         _state.value = SleepTimerState(
@@ -101,6 +124,7 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
             endOfChapterMode = endOfChapter,
             isFadingOut = false
         )
+        syncSensorRegistration(callback?.isCurrentlyPlaying() == true)
 
         timerJob = scope.launch {
             var remaining = durationMs
@@ -131,6 +155,7 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
                 isFadingOut = false,
                 lastMotionEvent = "Sleep timer faded out — shake device to extend"
             )
+            scheduleGraceWindowCleanup()
         }
     }
 
@@ -143,17 +168,30 @@ class MotionSleepController(private val context: Context) : SensorEventListener 
                 endOfChapterMode = false,
                 lastMotionEvent = "Paused at end of chapter"
             )
+            scheduleGraceWindowCleanup()
         }
     }
 
     fun cancelSleepTimer() {
         timerJob?.cancel()
+        graceCleanupJob?.cancel()
+        timerExpiredRecentlyAtMs = 0L
         callback?.onSetPlayerVolume(1.0f)
         _state.value = SleepTimerState()
+        syncSensorRegistration(callback?.isCurrentlyPlaying() == true)
     }
 
     fun simulateMotionReset() {
         handleShakeReset()
+    }
+
+    private fun scheduleGraceWindowCleanup() {
+        graceCleanupJob?.cancel()
+        graceCleanupJob = scope.launch {
+            delay(121_000L)
+            timerExpiredRecentlyAtMs = 0L
+            syncSensorRegistration(callback?.isCurrentlyPlaying() == true)
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {

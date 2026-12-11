@@ -76,7 +76,7 @@ data class AppSettings(
     val autoRewindOnResumeSec: Int = 4,
     val playerLayoutPreset: PlayerLayoutPreset = PlayerLayoutPreset.CLASSIC_CENTER,
     val shakeToResetSleep: Boolean = true,
-    val faceDownPause: Boolean = true,
+    val faceDownPause: Boolean = false,
     val bluetoothNextAction: BluetoothButtonAction = BluetoothButtonAction.SHORT_SKIP,
     val bluetoothPrevAction: BluetoothButtonAction = BluetoothButtonAction.SHORT_SKIP,
     val dspSettings: DspSettings = DspSettings()

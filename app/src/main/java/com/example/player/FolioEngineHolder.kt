@@ -31,7 +31,7 @@ object FolioEngineHolder {
             settingsRepository = SettingsRepository(appCtx)
             motionSleepController = MotionSleepController(appCtx)
             castRouteManager = CastRouteManager(appCtx)
-            playbackController = PlaybackController(appCtx, repository, motionSleepController)
+            playbackController = PlaybackController(appCtx, repository, motionSleepController, settingsRepository)
             initialized = true
         }
     }

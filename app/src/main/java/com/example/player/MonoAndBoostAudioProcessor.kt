@@ -6,6 +6,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.tanh
 
@@ -22,14 +23,17 @@ class MonoAndBoostAudioProcessor : BaseAudioProcessor() {
     @Volatile var noiseReduction: Boolean = false
     @Volatile var preAmpBoostDb: Float = 0f
 
-    private var prevInL = 0f
-    private var prevOutL = 0f
-    private var prevInR = 0f
-    private var prevOutR = 0f
+    private var prevIn = FloatArray(8)
+    private var prevOut = FloatArray(8)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             return AudioProcessor.AudioFormat.NOT_SET
+        }
+        val ch = inputAudioFormat.channelCount.coerceAtLeast(1)
+        if (prevIn.size < ch) {
+            prevIn = FloatArray(ch)
+            prevOut = FloatArray(ch)
         }
         return inputAudioFormat
     }
@@ -48,23 +52,24 @@ class MonoAndBoostAudioProcessor : BaseAudioProcessor() {
         }
 
         val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val frameSize = 2 * channels
         val gainLinear = 10.0.pow(preAmpBoostDb.coerceIn(0f, 15f) / 20.0).toFloat()
         val hpAlpha = 0.96f // High-pass ~100Hz vocal rumble suppression
         val gateThreshold = 0.012f
 
-        val frames = remaining / (2 * channels)
+        val frames = remaining / frameSize
         for (f in 0 until frames) {
             if (channels == 2) {
                 var l = inputBuffer.short / 32768f
                 var r = inputBuffer.short / 32768f
 
                 if (noiseReduction) {
-                    val hpL = hpAlpha * (prevOutL + l - prevInL)
-                    prevInL = l; prevOutL = hpL; l = hpL
-                    val hpR = hpAlpha * (prevOutR + r - prevInR)
-                    prevInR = r; prevOutR = hpR; r = hpR
-                    if (kotlin.math.abs(l) < gateThreshold) l *= 0.25f
-                    if (kotlin.math.abs(r) < gateThreshold) r *= 0.25f
+                    val hpL = hpAlpha * (prevOut[0] + l - prevIn[0])
+                    prevIn[0] = l; prevOut[0] = hpL; l = hpL
+                    val hpR = hpAlpha * (prevOut[1] + r - prevIn[1])
+                    prevIn[1] = r; prevOut[1] = hpR; r = hpR
+                    if (abs(l) < gateThreshold) l *= 0.25f
+                    if (abs(r) < gateThreshold) r *= 0.25f
                 }
 
                 if (monoMixdown) {
@@ -83,10 +88,10 @@ class MonoAndBoostAudioProcessor : BaseAudioProcessor() {
             } else {
                 for (c in 0 until channels) {
                     var s = inputBuffer.short / 32768f
-                    if (noiseReduction) {
-                        val hp = hpAlpha * (prevOutL + s - prevInL)
-                        prevInL = s; prevOutL = hp; s = hp
-                        if (kotlin.math.abs(s) < gateThreshold) s *= 0.25f
+                    if (noiseReduction && c < prevIn.size) {
+                        val hp = hpAlpha * (prevOut[c] + s - prevIn[c])
+                        prevIn[c] = s; prevOut[c] = hp; s = hp
+                        if (abs(s) < gateThreshold) s *= 0.25f
                     }
                     if (preAmpBoostDb > 0.1f) {
                         s = softLimit(s * gainLinear)
@@ -95,15 +100,25 @@ class MonoAndBoostAudioProcessor : BaseAudioProcessor() {
                 }
             }
         }
+
+        // Always consume any trailing unaligned bytes so ExoPlayer never stalls
+        if (inputBuffer.hasRemaining()) {
+            outBuffer.put(inputBuffer)
+        }
         outBuffer.flip()
     }
 
     private fun softLimit(x: Float): Float {
-        return if (kotlin.math.abs(x) <= 0.85f) x else tanh(x.toDouble()).toFloat()
+        return if (abs(x) <= 0.85f) x else tanh(x.toDouble()).toFloat()
     }
 
     override fun onFlush() {
-        prevInL = 0f; prevOutL = 0f
-        prevInR = 0f; prevOutR = 0f
+        prevIn.fill(0f)
+        prevOut.fill(0f)
+    }
+
+    override fun onReset() {
+        prevIn.fill(0f)
+        prevOut.fill(0f)
     }
 }

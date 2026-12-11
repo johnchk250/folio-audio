@@ -79,7 +79,7 @@ class SettingsRepository(private val context: Context) {
                 runCatching { PlayerLayoutPreset.valueOf(it) }.getOrNull()
             } ?: PlayerLayoutPreset.CLASSIC_CENTER,
             shakeToResetSleep = prefs[Keys.SHAKE_RESET_SLEEP] ?: true,
-            faceDownPause = prefs[Keys.FACE_DOWN_PAUSE] ?: true,
+            faceDownPause = prefs[Keys.FACE_DOWN_PAUSE] ?: false,
             bluetoothNextAction = prefs[Keys.BT_NEXT_ACTION]?.let {
                 runCatching { BluetoothButtonAction.valueOf(it) }.getOrNull()
             } ?: BluetoothButtonAction.SHORT_SKIP,
